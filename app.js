@@ -4,14 +4,17 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
-const path = require('path');
+const upload = require('./middlewares/upload');
 const errorMiddleware = require('./middlewares/errorMiddleware');
 
 const app = express();
-const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+const allowedOrigins = (process.env.CLIENT_URL || '')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
+for (const origin of ['https://perfume-frontend-lyart.vercel.app', 'http://localhost:5173', 'http://localhost:5174']) {
+  if (!allowedOrigins.includes(origin)) allowedOrigins.push(origin);
+}
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({ origin: allowedOrigins, credentials: true }));
@@ -25,7 +28,7 @@ app.use(rateLimit({
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/uploads', express.static(upload.UPLOAD_DIR));
 
 app.get('/', (req, res) => {
   res.status(200).json({

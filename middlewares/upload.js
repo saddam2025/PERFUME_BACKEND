@@ -3,7 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 
-const UPLOAD_DIR = path.join(__dirname, '..', 'uploads');
+const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, '..', 'uploads'));
 
 // Ensure the uploads directory exists before multer tries to write into it —
 // a fresh clone of this repo won't have it checked in (it's typically
@@ -41,5 +41,25 @@ const upload = multer({
   },
 });
 
+// Hero campaigns share the same disk storage, naming, and /uploads URLs while
+// allowing animated images and browser-playable video. Other upload routes
+// retain their existing image-only filter and size limit.
+const HERO_MEDIA_MIME_TYPES = [
+  ...ALLOWED_MIME_TYPES,
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+];
+
+const heroMediaUpload = multer({
+  storage,
+  fileFilter: (req, file, cb) => {
+    if (HERO_MEDIA_MIME_TYPES.includes(file.mimetype)) return cb(null, true);
+    return cb(new Error('Choose a JPEG, PNG, WEBP, AVIF, GIF, MP4, or WEBM file.'));
+  },
+  limits: { fileSize: 50 * 1024 * 1024 },
+});
+
 module.exports = upload;
 module.exports.UPLOAD_DIR = UPLOAD_DIR;
+module.exports.heroMedia = heroMediaUpload;
