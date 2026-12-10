@@ -16,6 +16,7 @@ router.post(
   protect,
   restrictTo('Manager', 'Admin'),
   upload.array('images', 15),
+  upload.persist,
   productController.createProduct
 );
 
@@ -24,6 +25,7 @@ router.put(
   protect,
   restrictTo('Manager', 'Admin'),
   upload.array('images', 15),
+  upload.persist,
   productController.updateProduct
 );
 

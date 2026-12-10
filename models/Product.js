@@ -118,6 +118,12 @@ const productSchema = new mongoose.Schema(
       min: 0,
       // FIXED currency amount per product, NOT a percentage
     },
+    shippingCost: {
+      type: Number,
+      default: 0,
+      min: 0,
+      // Flat shipping charge applied once when this product is in an order.
+    },
     isLatestArrival: {
       type: Boolean,
       default: true,

@@ -1,12 +1,11 @@
 // productController.js — FIXED
 // Fix: Bug 1 — return 200 with empty array instead of 404 when no products match filters.
-const fs = require('fs');
-const path = require('path');
 const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const Collection = require('../models/Collection');
 const Promotion = require('../models/Promotion');
 const sendControllerError = require('../utils/controllerError');
+const removeUploadedFile = require('../utils/uploadedFile');
 const { isPromotionAvailable, promotionHint } = require('../utils/promotionPricing');
 
 function productHasStock(product) {
@@ -218,6 +217,11 @@ function parsePerfumeFields(body, existing = null) {
   for (const field of ['baseProfitPerPiece', 'affiliateCommission', 'productDiscount']) {
     if (body[field] !== undefined) fields[field] = Number(body[field]) || 0;
   }
+  if (body.shippingCost !== undefined) {
+    const shippingCost = Number(body.shippingCost);
+    if (!Number.isFinite(shippingCost) || shippingCost < 0) badRequest('shippingCost must be a non-negative number.');
+    fields.shippingCost = shippingCost;
+  }
   if (body.isLatestArrival !== undefined) fields.isLatestArrival = body.isLatestArrival === 'false' ? false : body.isLatestArrival === false ? false : true;
   if (body.collections !== undefined) fields.collections = parseJsonField(body.collections, []);
   return fields;
@@ -380,7 +384,7 @@ exports.createProduct = async (req, res) => {
 
     const fields = parsePerfumeFields(req.body);
 
-    const imageUrls = req.files.map((file) => `/uploads/${file.filename}`);
+    const imageUrls = req.files.map((file) => file.publicPath || `/uploads/${file.filename}`);
 
     const newProduct = await Product.create({ ...fields, imageUrls });
 
@@ -390,7 +394,7 @@ exports.createProduct = async (req, res) => {
     });
   } catch (error) {
     if (req.files && req.files.length > 0) {
-      req.files.forEach((file) => fs.unlink(file.path, () => {}));
+      await Promise.all(req.files.map(removeUploadedFile));
     }
     return sendControllerError(res, error);
   }
@@ -403,7 +407,7 @@ exports.updateProduct = async (req, res) => {
 
     if (!product) {
       if (req.files && req.files.length > 0) {
-        req.files.forEach((file) => fs.unlink(file.path, () => {}));
+        await Promise.all(req.files.map(removeUploadedFile));
       }
       return res.status(404).json({
         status: 'error',
@@ -415,14 +419,9 @@ exports.updateProduct = async (req, res) => {
 
     if (req.files && req.files.length > 0) {
       const oldImageUrls = product.imageUrls;
-      product.imageUrls = req.files.map((file) => `/uploads/${file.filename}`);
+      product.imageUrls = req.files.map((file) => file.publicPath || `/uploads/${file.filename}`);
 
-      oldImageUrls.forEach((url) => {
-        if (url.startsWith('/uploads/')) {
-          const filePath = path.join(__dirname, '..', url);
-          fs.unlink(filePath, () => {});
-        }
-      });
+      await Promise.all(oldImageUrls.map(removeUploadedFile));
     }
 
     const updatedProduct = await product.save();
@@ -433,7 +432,7 @@ exports.updateProduct = async (req, res) => {
     });
   } catch (error) {
     if (req.files && req.files.length > 0) {
-      req.files.forEach((file) => fs.unlink(file.path, () => {}));
+      await Promise.all(req.files.map(removeUploadedFile));
     }
     return sendControllerError(res, error);
   }
@@ -459,12 +458,7 @@ exports.deleteProduct = async (req, res) => {
     await session.commitTransaction();
 
     if (product.imageUrls && product.imageUrls.length > 0) {
-      product.imageUrls.forEach((url) => {
-        if (url.startsWith('/uploads/')) {
-          const filePath = path.join(__dirname, '..', url);
-          fs.unlink(filePath, () => {});
-        }
-      });
+      await Promise.all(product.imageUrls.map(removeUploadedFile));
     }
 
     res.status(200).json({

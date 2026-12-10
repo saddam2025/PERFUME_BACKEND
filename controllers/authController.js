@@ -171,6 +171,7 @@ const getMe = async (req, res) => {
         shippingInfo: user.shippingInfo ? {
           name: user.shippingInfo.name,
           phone: user.shippingInfo.phone,
+          whatsappNumber: user.shippingInfo.whatsappNumber,
           address: user.shippingInfo.address,
           city: user.shippingInfo.city,
         } : null,

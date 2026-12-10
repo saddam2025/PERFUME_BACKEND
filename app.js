@@ -3,8 +3,10 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const path = require('path');
 const { rateLimit } = require('express-rate-limit');
 const upload = require('./middlewares/upload');
+const { isConfigured } = require('./utils/r2Storage');
 const errorMiddleware = require('./middlewares/errorMiddleware');
 
 const app = express();
@@ -28,6 +30,14 @@ app.use(rateLimit({
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
+if (isConfigured()) {
+  const publicUrl = process.env.R2_PUBLIC_URL.replace(/\/$/, '');
+  app.get('/uploads/:filename', (req, res, next) => {
+    const filename = req.params.filename;
+    if (!filename || filename !== path.basename(filename) || filename.includes('..')) return next();
+    res.redirect(302, `${publicUrl}/${encodeURIComponent(filename)}`);
+  });
+}
 app.use('/uploads', express.static(upload.UPLOAD_DIR));
 
 app.get('/', (req, res) => {

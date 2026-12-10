@@ -17,6 +17,7 @@ const PAYMOB_HMAC_SECRET = process.env.PAYMOB_HMAC_SECRET;
 const getShippingInfo = (details = {}) => ({
   name: String(details.name || '').trim(),
   phone: String(details.phone || '').trim(),
+  whatsappNumber: String(details.whatsappNumber || '').trim(),
   address: String(details.address || '').trim(),
   city: String(details.city || '').trim(),
 });
@@ -32,23 +33,67 @@ const reserveProductStock = (product, requestedItem, quantity) => {
   return null;
 };
 
-const restoreCancelledOrder = async (order, session) => {
+const restoreCancelledOrder = async (order, session, { wasDelivered = false } = {}) => {
+  const products = new Map();
+  const getProduct = async (productId) => {
+    const key = String(productId);
+    if (!products.has(key)) products.set(key, await Product.findById(productId).session(session));
+    return products.get(key);
+  };
+
   for (const item of order.items) {
-    const product = await Product.findById(item.productId).session(session);
+    const product = await getProduct(item.productId);
     if (!product) continue;
-    const stockEntries = [{ volumeMl: item.volumeMl, quantity: item.quantity }, ...(item.freeItems || [])];
-    for (const entry of stockEntries) {
-      const variant = (product.variants || []).find((candidate) => Number(candidate.volumeMl) === Number(entry.volumeMl));
-      if (!variant) throw Object.assign(new Error(`Cannot restore stock for missing ${entry.volumeMl} ml variant of "${product.nameEn}".`), { statusCode: 409 });
+    const entries = [
+      { productId: item.productId, volumeMl: item.volumeMl, quantity: item.quantity },
+      ...(item.freeItems || []).map((entry) => ({ productId: entry.productId || item.productId, volumeMl: entry.volumeMl, quantity: entry.quantity })),
+    ];
+    for (const entry of entries) {
+      const entryProduct = await getProduct(entry.productId);
+      if (!entryProduct) continue;
+      const variant = (entryProduct.variants || []).find((candidate) => Number(candidate.volumeMl) === Number(entry.volumeMl));
+      if (!variant) throw Object.assign(new Error(`Cannot restore stock for missing ${entry.volumeMl} ml variant of "${entryProduct.nameEn}".`), { statusCode: 409 });
       variant.stock = (Number(variant.stock) || 0) + Number(entry.quantity);
+      entryProduct.stock = entryProduct.variants.reduce((sum, candidate) => sum + (Number(candidate.stock) || 0), 0);
     }
-    product.stock = product.variants.reduce((sum, variant) => sum + (Number(variant.stock) || 0), 0);
-    await product.save({ session });
   }
+  await Promise.all([...products.values()].filter(Boolean).map((product) => product.save({ session })));
   if (order.affiliateId && order.totalAffiliateCommission > 0) {
     const profile = await AffiliateProfile.findOne({ userId: order.affiliateId }).session(session);
     if (profile) {
-      profile.pendingBalance = Math.max(0, profile.pendingBalance - order.totalAffiliateCommission);
+      if (wasDelivered) profile.withdrawableBalance = Math.max(0, profile.withdrawableBalance - order.totalAffiliateCommission);
+      else profile.pendingBalance = Math.max(0, profile.pendingBalance - order.totalAffiliateCommission);
+      await profile.save({ session });
+    }
+  }
+};
+
+const reactivateCancelledOrder = async (order, session) => {
+  const products = new Map();
+  const getProduct = async (productId) => {
+    const key = String(productId);
+    if (!products.has(key)) products.set(key, await Product.findById(productId).session(session));
+    return products.get(key);
+  };
+
+  for (const item of order.items) {
+    const product = await getProduct(item.productId);
+    if (!product) continue;
+    const stockError = reserveProductStock(product, { volumeMl: item.volumeMl }, item.quantity);
+    if (stockError) throw Object.assign(new Error(stockError), { statusCode: 409 });
+    for (const freeItem of item.freeItems || []) {
+      const freeProduct = await getProduct(freeItem.productId || item.productId);
+      if (!freeProduct) continue;
+      const freeStockError = reserveProductStock(freeProduct, { volumeMl: freeItem.volumeMl }, freeItem.quantity);
+      if (freeStockError) throw Object.assign(new Error(`Free item unavailable: ${freeStockError}`), { statusCode: 409 });
+    }
+  }
+  await Promise.all([...products.values()].filter(Boolean).map((product) => product.save({ session })));
+
+  if (order.affiliateId && order.totalAffiliateCommission > 0) {
+    const profile = await AffiliateProfile.findOne({ userId: order.affiliateId }).session(session);
+    if (profile) {
+      profile.pendingBalance += order.totalAffiliateCommission;
       await profile.save({ session });
     }
   }
@@ -99,6 +144,15 @@ const affiliateDiscountFor = (pricing, affiliateProfile) => {
   return roundMoney(pricing.productTotals.reduce((sum, line) => sum + Math.min(Number(line.product.productDiscount || 0) * line.quantity, line.paidTotal), 0));
 };
 
+const shippingCostFor = (pricing) => roundMoney((pricing.productTotals || []).reduce((sum, line) => {
+  const product = line.product;
+  const productId = String(line.productId || product?._id || product?.id || '');
+  if (!productId || sum.seen.has(productId)) return sum;
+  sum.seen.add(productId);
+  sum.total += Math.max(0, Number(product?.shippingCost) || 0);
+  return sum;
+}, { total: 0, seen: new Set() }).total);
+
 const previewOrderPricing = async (req, res) => {
   try {
     const pricing = await priceAndReserveCart(req.body.items, null, { reserve: false });
@@ -112,7 +166,7 @@ const previewOrderPricing = async (req, res) => {
       if (req.user?._id && String(affiliateProfile.userId) === String(req.user._id)) return res.status(400).json({ success: false, message: 'You cannot use your own affiliate code.' });
     }
     const affiliateDiscount = affiliateDiscountFor(pricing, affiliateProfile);
-    const shippingCost = pricing.paidSubtotal >= 6000 ? 0 : 100;
+    const shippingCost = shippingCostFor(pricing);
     return res.json({ success: true, pricing: {
       ...pricing,
       affiliateDiscount,
@@ -159,6 +213,13 @@ const createOrder = async (req, res) => {
       });
     }
 
+    const missingShippingField = ['name', 'phone', 'whatsappNumber', 'address', 'city']
+      .find((field) => !String(shippingDetails?.[field] || '').trim());
+    if (missingShippingField) {
+      await session.abortTransaction();
+      return res.status(400).json({ success: false, message: 'Please provide your name, phone, WhatsApp number, address, and city.' });
+    }
+
     let affiliateProfile = null;
     let affiliateUser = null;
 
@@ -186,7 +247,7 @@ const createOrder = async (req, res) => {
           message: 'This affiliate code is no longer active.',
         });
       }
-      if (affiliateUser._id.equals(req.user._id)) {
+      if (req.user && affiliateUser._id.equals(req.user._id)) {
         await session.abortTransaction();
         return res.status(400).json({ success: false, message: 'You cannot use your own affiliate code.' });
       }
@@ -194,7 +255,7 @@ const createOrder = async (req, res) => {
 
     const pricing = await priceAndReserveCart(items, session);
     const affiliateDiscount = affiliateDiscountFor(pricing, affiliateProfile);
-    const shippingCost = pricing.paidSubtotal >= 6000 ? 0 : 100;
+    const shippingCost = shippingCostFor(pricing);
     const totalDiscount = roundMoney(pricing.totalDiscount + affiliateDiscount);
     const totalAffiliateCommission = affiliateCommissionFor(pricing, affiliateProfile);
     const totalOrderPrice = roundMoney(Math.max(0, pricing.totalOrderPrice - affiliateDiscount) + shippingCost);
@@ -202,7 +263,7 @@ const createOrder = async (req, res) => {
     const order = await Order.create(
       [
         {
-          customerId: req.user._id,
+          customerId: req.user?._id || null,
           items: pricing.items,
           subtotal: pricing.subtotal,
           affiliateId: affiliateUser ? affiliateUser._id : null,
@@ -221,6 +282,7 @@ const createOrder = async (req, res) => {
           shippingDetails: {
             name: shippingDetails?.name || null,
             phone: shippingDetails?.phone || null,
+            whatsappNumber: shippingDetails?.whatsappNumber || null,
             address: shippingDetails?.address || null,
             city: shippingDetails?.city || null,
           },
@@ -235,7 +297,7 @@ const createOrder = async (req, res) => {
     }
 
     const shippingInfo = getShippingInfo(shippingDetails);
-    if (Object.values(shippingInfo).some(Boolean)) {
+    if (req.user && Object.values(shippingInfo).some(Boolean)) {
       req.user.shippingInfo = shippingInfo;
       await req.user.save({ session });
     }
@@ -273,7 +335,7 @@ const cancelMyOrder = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid order id.' });
     }
     const order = await Order.findById(req.params.id).session(session);
-    if (!order || !order.customerId.equals(req.user._id)) {
+    if (!order || !order.customerId || !order.customerId.equals(req.user._id)) {
       await session.abortTransaction();
       return res.status(404).json({ success: false, message: 'Order not found.' });
     }
@@ -346,26 +408,32 @@ const updateOrderStatus = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Order not found.' });
     }
 
-    const nextStatuses = {
-      Pending: ['Shipped', 'Cancelled'],
-      Shipped: ['Delivered', 'Cancelled'],
-      Delivered: [],
-      Cancelled: [],
-    };
-    if (!nextStatuses[order.status]?.includes(status)) {
-      await session.abortTransaction();
-      return res.status(400).json({ success: false, message: `Order cannot move from '${order.status}' to '${status}'.` });
-    }
     const previousStatus = order.status;
+    if (previousStatus === status) {
+      await session.abortTransaction();
+      return res.status(200).json({ success: true, message: 'Order already has this status.', order, walletTransfer: null });
+    }
 
-    if (status === 'Cancelled') await restoreCancelledOrder(order, session);
+    if (previousStatus === 'Cancelled' && status !== 'Cancelled') {
+      await reactivateCancelledOrder(order, session);
+    } else if (status === 'Cancelled') {
+      await restoreCancelledOrder(order, session, { wasDelivered: previousStatus === 'Delivered' });
+    } else if (previousStatus === 'Delivered' && order.affiliateId && order.totalAffiliateCommission > 0) {
+      const affiliateProfile = await AffiliateProfile.findOne({ userId: order.affiliateId }).session(session);
+      if (affiliateProfile) {
+        const commission = order.totalAffiliateCommission;
+        affiliateProfile.withdrawableBalance = Math.max(0, affiliateProfile.withdrawableBalance - commission);
+        affiliateProfile.pendingBalance += commission;
+        await affiliateProfile.save({ session });
+      }
+    }
 
     order.status = status;
     await order.save({ session });
 
     let walletTransfer = null;
 
-    if (status === 'Delivered' && order.affiliateId && order.totalAffiliateCommission > 0) {
+    if (status === 'Delivered' && previousStatus !== 'Delivered' && order.affiliateId && order.totalAffiliateCommission > 0) {
       const affiliateProfile = await AffiliateProfile.findOne({ userId: order.affiliateId }).session(session);
 
       if (affiliateProfile) {
@@ -530,7 +598,7 @@ const initiatePaymobPayment = async (req, res) => {
 
     const pricing = await priceAndReserveCart(items, session);
     const affiliateDiscount = affiliateDiscountFor(pricing, affiliateProfile);
-    const shippingCost = pricing.paidSubtotal >= 6000 ? 0 : 100;
+    const shippingCost = shippingCostFor(pricing);
     const totalDiscount = roundMoney(pricing.totalDiscount + affiliateDiscount);
     const totalAffiliateCommission = affiliateCommissionFor(pricing, affiliateProfile);
     const totalOrderPrice = roundMoney(Math.max(0, pricing.totalOrderPrice - affiliateDiscount) + shippingCost);
@@ -569,6 +637,7 @@ const initiatePaymobPayment = async (req, res) => {
           shippingDetails: {
             name: shippingDetails?.name || null,
             phone: shippingDetails?.phone || null,
+            whatsappNumber: shippingDetails?.whatsappNumber || null,
             address: shippingDetails?.address || null,
             city: shippingDetails?.city || null,
           },

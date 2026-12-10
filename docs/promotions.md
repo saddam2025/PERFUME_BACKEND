@@ -6,4 +6,4 @@ For each product in a cart, all eligible stackable offers apply. Of the eligible
 
 Affiliate commission remains the configured per-piece amount, prorated by the paid product amount after percentage, bundle, and affiliate-code discounts. Complimentary units receive no commission. Orders save their promotion rules, free variant selections, discount, affiliate discount, and shipping charge so updates/deletion do not change the historical order. Paymob callbacks recompute against those snapshots and compare the signed amount with the saved final total; callbacks do not query current promotions.
 
-The API and storefront retain the existing shipping policy: EGP 100 below EGP 6,000 of purchased-unit subtotal, otherwise free shipping. Complimentary units do not count toward the free-shipping threshold.
+Shipping is calculated once for each distinct product in the order using its configured `shippingCost`, regardless of quantity or volume. Existing products default to EGP 0 until an administrator sets their shipping cost; there is no order-value free-shipping threshold.

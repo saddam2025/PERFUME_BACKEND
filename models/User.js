@@ -41,6 +41,7 @@ const userSchema = new mongoose.Schema(
     shippingInfo: {
       name: { type: String, trim: true, default: null },
       phone: { type: String, trim: true, default: null },
+      whatsappNumber: { type: String, trim: true, default: null },
       address: { type: String, trim: true, default: null },
       city: { type: String, trim: true, default: null },
     },

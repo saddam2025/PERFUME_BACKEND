@@ -321,7 +321,9 @@ const getAffiliateLedger = async (req, res) => {
 
     const ledger = await Promise.all(
       profiles.map(async (profile) => {
-        const orders = await Order.find({ affiliateId: profile.userId._id }).select('items totalOrderPrice');
+        const orders = await Order.find({ affiliateId: profile.userId._id })
+          .select('items totalOrderPrice totalAffiliateCommission totalDiscount promotionDiscount affiliateDiscount shippingCost status paymentMethod paymentStatus createdAt appliedPromotions')
+          .sort({ createdAt: -1 });
 
         const productCounts = {};
         orders.forEach((order) => {
@@ -351,7 +353,29 @@ const getAffiliateLedger = async (req, res) => {
           // is commission that already cleared (order Delivered), as
           // distinct from pendingBalance which is still awaiting delivery.
           pendingCommission: profile.withdrawableBalance,
-          status: profile.withdrawableBalance > 0 ? 'pending' : 'paid',
+          pendingBalance: profile.pendingBalance,
+          withdrawableBalance: profile.withdrawableBalance,
+          accountBalance: profile.pendingBalance + profile.withdrawableBalance,
+          orders: orders.map((order) => ({
+            id: order._id,
+            createdAt: order.createdAt,
+            items: order.items,
+            totalOrderPrice: order.totalOrderPrice,
+            totalDiscount: order.totalDiscount,
+            promotionDiscount: order.promotionDiscount,
+            affiliateDiscount: order.affiliateDiscount,
+            shippingCost: order.shippingCost,
+            status: order.status,
+            paymentMethod: order.paymentMethod,
+            paymentStatus: order.paymentStatus,
+            appliedPromotions: order.appliedPromotions,
+            commission: order.status === 'Cancelled' ? 0 : order.totalAffiliateCommission,
+          })),
+          status: profile.withdrawableBalance > 0
+            ? 'pending'
+            : profile.pendingBalance > 0
+              ? 'awaiting'
+              : 'paid',
         };
       })
     );

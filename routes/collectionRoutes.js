@@ -15,6 +15,7 @@ router.post(
   protect,
   restrictTo('Manager', 'Admin'),
   upload.single('image'),
+  upload.persist,
   collectionController.createCollection
 );
 
@@ -23,6 +24,7 @@ router.put(
   protect,
   restrictTo('Manager', 'Admin'),
   upload.single('image'),
+  upload.persist,
   collectionController.updateCollection
 );
 

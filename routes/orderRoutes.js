@@ -9,14 +9,14 @@ const {
   initiatePaymobPayment,
   paymobWebhook,
 } = require('../controllers/orderController');
-const { protect, restrictTo } = require('../middlewares/authMiddleware');
+const { protect, optionalProtect, restrictTo } = require('../middlewares/authMiddleware');
 
 const router = express.Router();
 
 // @route   POST /api/orders
 // @desc    Create a new order (Cash On Delivery / general checkout)
 // @access  Private (Customer only)
-router.post('/', protect, restrictTo('Customer', 'Affiliate', 'Admin', 'Manager'), createOrder);
+router.post('/', optionalProtect, createOrder);
 router.post('/preview', previewOrderPricing);
 
 // @route   GET /api/orders/my-orders

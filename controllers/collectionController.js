@@ -1,9 +1,8 @@
 const sendControllerError = require('../utils/controllerError');
 // collectionController.js
-const fs = require('fs');
-const path = require('path');
 const Collection = require('../models/Collection');
 const Product = require('../models/Product');
+const removeUploadedFile = require('../utils/uploadedFile');
 
 const normalizeProducts = async (products) => {
   const ids = [...new Set(products.map((id) => String(id)))];
@@ -98,7 +97,7 @@ exports.createCollection = async (req, res) => {
     }
     products = await normalizeProducts(products);
 
-    const imageUrl = `/uploads/${req.file.filename}`;
+    const imageUrl = req.file.publicPath || `/uploads/${req.file.filename}`;
 
     const newCollection = await Collection.create({
       nameEn,
@@ -113,9 +112,7 @@ exports.createCollection = async (req, res) => {
       data: { collection: newCollection },
     });
   } catch (error) {
-    if (req.file) {
-      fs.unlink(req.file.path, () => {});
-    }
+    if (req.file) await removeUploadedFile(req.file);
     return sendControllerError(res, error);
   }
 };
@@ -128,7 +125,7 @@ exports.updateCollection = async (req, res) => {
     const collection = await Collection.findById(req.params.id);
 
     if (!collection) {
-      if (req.file) fs.unlink(req.file.path, () => {});
+      if (req.file) await removeUploadedFile(req.file);
       return res.status(404).json({
         status: 'error',
         message: 'Collection not found.',
@@ -151,11 +148,8 @@ exports.updateCollection = async (req, res) => {
 
     if (req.file) {
       const oldImageUrl = collection.imageUrl;
-      collection.imageUrl = `/uploads/${req.file.filename}`;
-      if (oldImageUrl && oldImageUrl.startsWith('/uploads/')) {
-        const oldFilePath = path.join(__dirname, '..', oldImageUrl);
-        fs.unlink(oldFilePath, () => {});
-      }
+      collection.imageUrl = req.file.publicPath || `/uploads/${req.file.filename}`;
+      if (oldImageUrl) await removeUploadedFile(oldImageUrl);
     }
 
     await collection.save();
@@ -165,9 +159,7 @@ exports.updateCollection = async (req, res) => {
       data: { collection },
     });
   } catch (error) {
-    if (req.file) {
-      fs.unlink(req.file.path, () => {});
-    }
+    if (req.file) await removeUploadedFile(req.file);
     return sendControllerError(res, error);
   }
 };
@@ -184,10 +176,7 @@ exports.deleteCollection = async (req, res) => {
       });
     }
 
-    if (collection.imageUrl && collection.imageUrl.startsWith('/uploads/')) {
-      const filePath = path.join(__dirname, '..', collection.imageUrl);
-      fs.unlink(filePath, () => {});
-    }
+    if (collection.imageUrl) await removeUploadedFile(collection.imageUrl);
 
     res.status(200).json({
       status: 'success',

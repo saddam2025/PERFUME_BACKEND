@@ -72,6 +72,22 @@ const protect = async (req, res, next) => {
  *
  * @param  {...string} roles - roles permitted to access the route
  */
+const optionalProtect = async (req, res, next) => {
+  const authorization = req.headers.authorization;
+  if (!authorization || !authorization.startsWith('Bearer ')) return next();
+  try {
+    const decoded = jwt.verify(authorization.split(' ')[1], process.env.JWT_SECRET);
+    const currentUser = await User.findById(decoded.id);
+    if (!currentUser) return res.status(401).json({ success: false, message: 'Not authorized. User belonging to this token no longer exists.' });
+    if (currentUser.status === 'suspended') return res.status(403).json({ success: false, message: 'This account is suspended. Contact support for assistance.' });
+    req.user = currentUser;
+    return next();
+  } catch (error) {
+    const message = error.name === 'TokenExpiredError' ? 'Not authorized. Token has expired.' : 'Not authorized. Invalid token.';
+    return res.status(401).json({ success: false, message });
+  }
+};
+
 const restrictTo = (...roles) => {
   return (req, res, next) => {
     if (!req.user || !req.user.role) {
@@ -92,4 +108,4 @@ const restrictTo = (...roles) => {
   };
 };
 
-module.exports = { protect, restrictTo };
+module.exports = { protect, optionalProtect, restrictTo };

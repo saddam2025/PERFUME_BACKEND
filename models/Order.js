@@ -6,7 +6,7 @@ const orderItemSchema = new mongoose.Schema(
     productId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Product',
-      required: true,
+      default: null,
     },
     name: {
       type: String,
@@ -43,7 +43,7 @@ const orderSchema = new mongoose.Schema(
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      default: null,
     },
     items: {
       type: [orderItemSchema],
@@ -127,6 +127,7 @@ const orderSchema = new mongoose.Schema(
     shippingDetails: {
       name: { type: String, default: null },
       phone: { type: String, default: null },
+      whatsappNumber: { type: String, default: null },
       address: { type: String, default: null },
       city: { type: String, default: null },
     },
