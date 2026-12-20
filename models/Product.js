@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const variantSchema = new mongoose.Schema({
   volumeMl: { type: Number, required: true, min: 0.1 },
   price: { type: Number, required: true, min: 0 },
+  compareAtPrice: { type: Number, default: null, min: 0 },
   stock: { type: Number, required: true, default: 0, min: 0 },
   sku: { type: String, trim: true },
 }, { _id: false });

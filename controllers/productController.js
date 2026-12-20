@@ -161,7 +161,11 @@ function normalizeVariants(value) {
     if (volumes.has(volumeMl)) return badRequest('Variant volumes must be unique.');
     volumes.add(volumeMl);
     if (variant.sku !== undefined && typeof variant.sku !== 'string') return badRequest(`variants[${index}].sku must be a string.`);
-    return { volumeMl, price, stock, ...(variant.sku !== undefined ? { sku: variant.sku.trim() } : {}) };
+    const compareAtPrice = variant.compareAtPrice == null || variant.compareAtPrice === '' ? null : Number(variant.compareAtPrice);
+    if (compareAtPrice !== null && (!Number.isFinite(compareAtPrice) || compareAtPrice <= price)) {
+      return badRequest(`variants[${index}] original price must exceed the selling price.`);
+    }
+    return { volumeMl, price, compareAtPrice, stock, ...(variant.sku !== undefined ? { sku: variant.sku.trim() } : {}) };
   });
 }
 
