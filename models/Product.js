@@ -86,6 +86,7 @@ const productSchema = new mongoose.Schema(
         message: 'Product must have at least one image URL',
       },
     },
+    giftBox: { type: mongoose.Schema.Types.ObjectId, ref: 'GiftBox', default: null },
     variants: {
       type: [variantSchema],
       required: true,

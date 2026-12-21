@@ -2,6 +2,7 @@
 // Fix: Bug 1 — return 200 with empty array instead of 404 when no products match filters.
 const mongoose = require('mongoose');
 const Product = require('../models/Product');
+const GiftBox = require('../models/GiftBox');
 const Collection = require('../models/Collection');
 const Promotion = require('../models/Promotion');
 const sendControllerError = require('../utils/controllerError');
@@ -213,6 +214,7 @@ function parsePerfumeFields(body, existing = null) {
     longevity: normalizeOptionalRating(value('longevity', undefined), 'longevity', existing?.longevity),
     sillage: normalizeOptionalRating(value('sillage', undefined), 'sillage', existing?.sillage),
     variants,
+    giftBox: value('giftBox', undefined) || null,
     price: Math.min(...variants.map((variant) => variant.price)),
     stock: variants.reduce((sum, variant) => sum + variant.stock, 0),
   };
@@ -356,7 +358,7 @@ exports.getProductFilters = async (req, res) => {
 
 exports.getProduct = async (req, res) => {
   try {
-    let product = await Product.findById(req.params.id);
+    let product = await Product.findById(req.params.id).populate({ path: 'giftBox', select: 'name imageUrl price isActive' });
 
     if (!product) {
       return res.status(404).json({
@@ -387,6 +389,7 @@ exports.createProduct = async (req, res) => {
     }
 
     const fields = parsePerfumeFields(req.body);
+    if (fields.giftBox && !await GiftBox.exists({ _id: fields.giftBox, isActive: true })) return res.status(400).json({ success: false, message: 'Selected gift box is unavailable.' });
 
     const imageUrls = req.files.map((file) => file.publicPath || `/uploads/${file.filename}`);
 
@@ -419,7 +422,9 @@ exports.updateProduct = async (req, res) => {
       });
     }
 
-    Object.assign(product, parsePerfumeFields(req.body, product));
+    const fields = parsePerfumeFields(req.body, product);
+    if (fields.giftBox && !await GiftBox.exists({ _id: fields.giftBox, isActive: true })) return res.status(400).json({ success: false, message: 'Selected gift box is unavailable.' });
+    Object.assign(product, fields);
 
     if (req.files && req.files.length > 0) {
       const oldImageUrls = product.imageUrls;

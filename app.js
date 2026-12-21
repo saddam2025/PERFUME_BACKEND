@@ -53,6 +53,7 @@ app.use('/api/affiliates', require('./routes/affiliateRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
 app.use('/api/products', require('./routes/productRoutes'));
+app.use('/api/gift-boxes', require('./routes/giftBoxRoutes'));
 app.use('/api/promotions', require('./routes/promotionRoutes'));
 app.use('/api/collections', require('./routes/collectionRoutes'));
 

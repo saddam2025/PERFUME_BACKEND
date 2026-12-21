@@ -65,8 +65,9 @@ function calculatePromotionPricing({ items, products, promotions = [], now = new
     const volumeMl = Number(item.volumeMl);
     const variant = (product.variants || []).find((entry) => Number(entry.volumeMl) === volumeMl);
     if (!Number.isFinite(volumeMl) || !variant) throw Object.assign(new Error(`Please choose a valid volume for "${product.nameEn}".`), { statusCode: 400 });
-    const key = `${id}::${volumeMl}`;
-    if (!grouped.has(key)) grouped.set(key, { product, variant, volumeMl, items: [] });
+    const giftBoxSnapshot = item.giftBoxSnapshot || null;
+    const key = `${id}::${volumeMl}::${giftBoxSnapshot?.giftBoxId || ''}`;
+    if (!grouped.has(key)) grouped.set(key, { product, variant, volumeMl, giftBoxSnapshot, items: [] });
     grouped.get(key).items.push({ ...item, productId: id, volumeMl, quantity });
   }
 
@@ -113,6 +114,7 @@ function calculatePromotionPricing({ items, products, promotions = [], now = new
       if (requestedFree.length) throw Object.assign(new Error('This cart has no free units for the selected offer.'), { statusCode: 400 });
     }
     const paidSubtotal = roundMoney(quantity * unitPrice);
+    const giftBoxSubtotal = group.giftBoxSnapshot ? roundMoney(group.items.reduce((sum, item) => sum + item.quantity * group.giftBoxSnapshot.price, 0)) : 0;
     const promoDiscount = Math.min(paidSubtotal, roundMoney(selected.reduce((sum, candidate) => sum + (candidate.promotion.type === 'BUY_X_GET_Y_FREE' ? 0 : candidate.discount), 0)));
     const freeItems = requestedFree.map((entry) => {
       const variant = product.variants.find((candidate) => Number(candidate.volumeMl) === entry.volumeMl);
@@ -122,14 +124,14 @@ function calculatePromotionPricing({ items, products, promotions = [], now = new
     const lineDiscount = roundMoney(promoDiscount + freeSavings);
     const lineSubtotal = roundMoney(paidSubtotal + freeSavings);
     const lineTotal = roundMoney(paidSubtotal - promoDiscount);
-    subtotal += lineSubtotal;
+    subtotal += lineSubtotal + giftBoxSubtotal;
     totalDiscount += lineDiscount;
-    totalPayable += lineTotal;
+    totalPayable += lineTotal + giftBoxSubtotal;
     totalCommissionBase += lineTotal;
     productTotals.push({ productId: product._id, quantity, paidSubtotal, paidTotal: lineTotal, freeQty });
 
     for (const item of group.items) {
-      pricedItems.push({ productId: product._id, name: product.nameEn, quantity: item.quantity, price: unitPrice, volumeMl: group.volumeMl, freeItems: [] });
+      pricedItems.push({ productId: product._id, name: product.nameEn, quantity: item.quantity, price: unitPrice, volumeMl: group.volumeMl, giftBox: group.giftBoxSnapshot ? { ...group.giftBoxSnapshot } : null, freeItems: [] });
     }
     if (freeItems.length && group.items.length) group.items[group.items.length - 1].pricedFreeItems = freeItems;
     if (freeItems.length) pricedItems[pricedItems.length - 1].freeItems = freeItems;

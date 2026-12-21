@@ -1,0 +1,11 @@
+const express = require('express');
+const upload = require('../middlewares/upload');
+const { protect, restrictTo } = require('../middlewares/authMiddleware');
+const controller = require('../controllers/giftBoxController');
+const router = express.Router();
+const admin = [protect, restrictTo('Manager', 'Admin')];
+router.get('/', ...admin, controller.list);
+router.post('/', ...admin, upload.single('image'), upload.persist, controller.create);
+router.put('/:id', ...admin, upload.single('image'), upload.persist, controller.update);
+router.delete('/:id', ...admin, controller.remove);
+module.exports = router;

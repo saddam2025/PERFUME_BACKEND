@@ -27,6 +27,13 @@ const orderItemSchema = new mongoose.Schema(
       default: null,
       min: 0.1,
     },
+    giftBox: {
+      giftBoxId: { type: mongoose.Schema.Types.ObjectId, ref: 'GiftBox', default: null },
+      name: { type: String, default: null },
+      imageUrl: { type: String, default: null },
+      price: { type: Number, min: 0, default: 0 },
+      cost: { type: Number, min: 0, default: 0 },
+    },
     freeItems: [{
       productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
       name: { type: String, required: true },

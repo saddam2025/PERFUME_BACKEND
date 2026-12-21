@@ -6,6 +6,7 @@ const Product = require('../models/Product');
 const AffiliateProfile = require('../models/AffiliateProfile');
 const User = require('../models/User');
 const Promotion = require('../models/Promotion');
+const GiftBox = require('../models/GiftBox');
 const sendControllerError = require('../utils/controllerError');
 const { calculatePromotionPricing, roundMoney } = require('../utils/promotionPricing');
 
@@ -112,11 +113,24 @@ async function priceAndReserveCart(items, session, { reserve = true } = {}) {
   if (session) productQuery = productQuery.session(session);
   const products = await productQuery;
   const productMap = new Map(products.map((product) => [String(product._id), product]));
+  const requestedGiftBoxIds = [...new Set(items.map((item) => String(item.giftBoxId || '')).filter(Boolean))];
+  const giftBoxes = requestedGiftBoxIds.length ? await GiftBox.find({ _id: { $in: requestedGiftBoxIds }, isActive: true }).session(session || null) : [];
+  const giftBoxMap = new Map(giftBoxes.map((giftBox) => [String(giftBox._id), giftBox]));
+  for (const item of items) {
+    item.giftBoxSnapshot = null;
+    if (!item.giftBoxId) continue;
+    const product = productMap.get(String(item.productId));
+    const giftBox = giftBoxMap.get(String(item.giftBoxId));
+    if (!giftBox || String(product?.giftBox || '') !== String(giftBox._id)) {
+      throw Object.assign(new Error('The selected gift box is not available for this perfume.'), { statusCode: 400 });
+    }
+    item.giftBoxSnapshot = { giftBoxId: giftBox._id, name: giftBox.name, imageUrl: giftBox.imageUrl, price: Number(giftBox.price), cost: Number(giftBox.cost) || 0 };
+  }
   const now = new Date();
   let promotionQuery = Promotion.find({ product: { $in: productIds }, isActive: true, startsAt: { $lte: now }, $or: [{ endsAt: null }, { endsAt: { $gt: now } }] });
   if (session) promotionQuery = promotionQuery.session(session);
   const promotions = await promotionQuery;
-  const pricing = calculatePromotionPricing({ items, products: productMap, promotions, now });
+    const pricing = calculatePromotionPricing({ items, products: productMap, promotions, now });
   if (pricing.totalOrderPrice < 0) throw Object.assign(new Error('Order total cannot be negative.'), { statusCode: 400 });
 
   const inventoryMap = reserve ? productMap : new Map(products.map((product) => [String(product._id), {
@@ -319,7 +333,15 @@ const createOrder = async (req, res) => {
 
 const getMyOrders = async (req, res) => {
   try {
-    const orders = await Order.find({ customerId: req.user._id }).sort({ createdAt: -1 });
+    const records = await Order.find({ customerId: req.user._id }).sort({ createdAt: -1 });
+    const orders = records.map((order) => {
+      const snapshot = order.toObject();
+      snapshot.items = snapshot.items.map((item) => {
+        if (item.giftBox) delete item.giftBox.cost;
+        return item;
+      });
+      return snapshot;
+    });
     return res.status(200).json({ success: true, results: orders.length, orders });
   } catch (error) {
     return sendControllerError(res, error);
@@ -792,6 +814,7 @@ const paymobWebhook = async (req, res) => {
         quantity: item.quantity,
         volumeMl: item.volumeMl,
         freeSelections: item.freeItems || [],
+        giftBoxSnapshot: item.giftBox?.giftBoxId ? item.giftBox : null,
       }));
       const recalculated = calculatePromotionPricing({ items: snapshotItems, products: snapshotProducts, promotions: snapshotPromotions });
       if (Math.abs(recalculated.subtotal - order.subtotal) > 0.01

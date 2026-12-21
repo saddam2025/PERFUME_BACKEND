@@ -309,6 +309,8 @@ const getAnalytics = async (req, res) => {
 
     let totalAffiliateSales = 0;
     let totalNormalSales = 0;
+    let perfumeRevenue = 0;
+    let giftBoxRevenue = 0;
     let affiliateNetProfit = 0;
     let normalNetProfit = 0;
 
@@ -320,8 +322,16 @@ const getAnalytics = async (req, res) => {
       } else {
         totalNormalSales += order.totalOrderPrice;
       }
+      const orderGiftRevenue = (order.items || []).reduce((sum, item) => sum + (item.giftBox?.giftBoxId ? Number(item.giftBox.price || 0) * Number(item.quantity || 0) : 0), 0);
+      perfumeRevenue += Math.max(0, Number(order.totalOrderPrice || 0) - Number(order.shippingCost || 0) - orderGiftRevenue);
 
       for (const item of order.items) {
+        if (item.giftBox?.giftBoxId) giftBoxRevenue += Number(item.giftBox.price || 0) * Number(item.quantity || 0);
+        const giftBoxProfit = item.giftBox?.giftBoxId
+          ? (Number(item.giftBox.price || 0) - Number(item.giftBox.cost || 0)) * Number(item.quantity || 0)
+          : 0;
+        if (isAffiliateOrder) affiliateNetProfit += giftBoxProfit;
+        else normalNetProfit += giftBoxProfit;
         const productRef = item.productId && item.productId._id ? item.productId._id : item.productId;
         const product = productRef ? productMap.get(String(productRef)) : null;
 
@@ -359,6 +369,8 @@ const getAnalytics = async (req, res) => {
       analytics: {
         totalAffiliateSales,
         totalNormalSales,
+        perfumeRevenue,
+        giftBoxRevenue,
         affiliateNetProfit,
         normalNetProfit,
         combinedNetProfit,
