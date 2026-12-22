@@ -2,6 +2,7 @@
 // Fix: Bug 1 — return 200 with empty array instead of 404 when no products match filters.
 const mongoose = require('mongoose');
 const Product = require('../models/Product');
+const Order = require('../models/Order');
 const GiftBox = require('../models/GiftBox');
 const Collection = require('../models/Collection');
 const Promotion = require('../models/Promotion');
@@ -166,7 +167,7 @@ function normalizeVariants(value) {
     if (compareAtPrice !== null && (!Number.isFinite(compareAtPrice) || compareAtPrice <= price)) {
       return badRequest(`variants[${index}] original price must exceed the selling price.`);
     }
-    return { volumeMl, price, compareAtPrice, stock, ...(variant.sku !== undefined ? { sku: variant.sku.trim() } : {}) };
+    return { volumeMl, price, compareAtPrice, giftBox: variant.giftBox || null, stock, ...(variant.sku !== undefined ? { sku: variant.sku.trim() } : {}) };
   });
 }
 
@@ -214,7 +215,7 @@ function parsePerfumeFields(body, existing = null) {
     longevity: normalizeOptionalRating(value('longevity', undefined), 'longevity', existing?.longevity),
     sillage: normalizeOptionalRating(value('sillage', undefined), 'sillage', existing?.sillage),
     variants,
-    giftBox: value('giftBox', undefined) || null,
+    giftBox: null,
     price: Math.min(...variants.map((variant) => variant.price)),
     stock: variants.reduce((sum, variant) => sum + variant.stock, 0),
   };
@@ -326,6 +327,48 @@ exports.suggestProducts = async (req, res) => {
   }
 };
 
+exports.getHomeSections = async (req, res) => {
+  try {
+    const [products, sales] = await Promise.all([
+      Product.find(productVisibilityFilter()).sort({ createdAt: -1 }),
+      Order.aggregate([
+        { $match: { status: { $ne: 'Cancelled' } } },
+        { $unwind: '$items' },
+        { $group: { _id: '$items.productId', quantity: { $sum: '$items.quantity' }, orders: { $sum: 1 } } },
+      ]),
+    ]);
+    const withPromotions = await addActivePromotionSummaries(products);
+    const salesByProduct = new Map(sales.map((entry) => [String(entry._id), entry]));
+    const newestFirst = [...withPromotions].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const popularFirst = [...newestFirst].sort((a, b) => {
+      const salesA = salesByProduct.get(String(a._id))?.quantity || 0;
+      const salesB = salesByProduct.get(String(b._id))?.quantity || 0;
+      return salesB - salesA || new Date(b.createdAt) - new Date(a.createdAt);
+    });
+    const discounted = (product) => Boolean(product.hasActivePromotion || (product.variants || []).some((variant) => Number(variant.compareAtPrice) > Number(variant.price)));
+    const saleFirst = [...newestFirst].filter(discounted).sort((a, b) => {
+      const salesA = salesByProduct.get(String(a._id))?.quantity || 0;
+      const salesB = salesByProduct.get(String(b._id))?.quantity || 0;
+      return salesB - salesA || new Date(b.createdAt) - new Date(a.createdAt);
+    });
+    const best = [];
+    const addUnique = (source, limit) => {
+      for (const product of source) {
+        if (best.length >= limit) break;
+        if (!best.some((entry) => String(entry._id) === String(product._id))) best.push(product);
+      }
+    };
+    addUnique(popularFirst, 4);
+    addUnique(saleFirst, 8);
+    addUnique(popularFirst, 8);
+    const bestIds = new Set(best.map((product) => String(product._id)));
+    const arrivals = newestFirst.filter((product) => !bestIds.has(String(product._id))).slice(0, 8);
+    return res.json({ status: 'success', data: { bestSellers: best, newArrivals: arrivals } });
+  } catch (error) {
+    return sendControllerError(res, error);
+  }
+};
+
 exports.getProductFilters = async (req, res) => {
   try {
     const visible = productVisibilityFilter();
@@ -358,7 +401,9 @@ exports.getProductFilters = async (req, res) => {
 
 exports.getProduct = async (req, res) => {
   try {
-    let product = await Product.findById(req.params.id).populate({ path: 'giftBox', select: 'name imageUrl price isActive' });
+    let product = await Product.findById(req.params.id)
+      .populate({ path: 'giftBox', select: 'name imageUrl price isActive' })
+      .populate({ path: 'variants.giftBox', select: 'name imageUrl price isActive' });
 
     if (!product) {
       return res.status(404).json({
@@ -389,7 +434,8 @@ exports.createProduct = async (req, res) => {
     }
 
     const fields = parsePerfumeFields(req.body);
-    if (fields.giftBox && !await GiftBox.exists({ _id: fields.giftBox, isActive: true })) return res.status(400).json({ success: false, message: 'Selected gift box is unavailable.' });
+    const selectedGiftBoxIds = [...new Set(fields.variants.map((variant) => String(variant.giftBox || '')).filter(Boolean))];
+    if (selectedGiftBoxIds.length && await GiftBox.countDocuments({ _id: { $in: selectedGiftBoxIds }, isActive: true }) !== selectedGiftBoxIds.length) return res.status(400).json({ success: false, message: 'One or more selected gift boxes are unavailable.' });
 
     const imageUrls = req.files.map((file) => file.publicPath || `/uploads/${file.filename}`);
 
@@ -423,7 +469,8 @@ exports.updateProduct = async (req, res) => {
     }
 
     const fields = parsePerfumeFields(req.body, product);
-    if (fields.giftBox && !await GiftBox.exists({ _id: fields.giftBox, isActive: true })) return res.status(400).json({ success: false, message: 'Selected gift box is unavailable.' });
+    const selectedGiftBoxIds = [...new Set(fields.variants.map((variant) => String(variant.giftBox || '')).filter(Boolean))];
+    if (selectedGiftBoxIds.length && await GiftBox.countDocuments({ _id: { $in: selectedGiftBoxIds }, isActive: true }) !== selectedGiftBoxIds.length) return res.status(400).json({ success: false, message: 'One or more selected gift boxes are unavailable.' });
     Object.assign(product, fields);
 
     if (req.files && req.files.length > 0) {

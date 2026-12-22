@@ -121,7 +121,8 @@ async function priceAndReserveCart(items, session, { reserve = true } = {}) {
     if (!item.giftBoxId) continue;
     const product = productMap.get(String(item.productId));
     const giftBox = giftBoxMap.get(String(item.giftBoxId));
-    if (!giftBox || String(product?.giftBox || '') !== String(giftBox._id)) {
+    const selectedVariant = (product?.variants || []).find((variant) => Number(variant.volumeMl) === Number(item.volumeMl));
+    if (!giftBox || String(selectedVariant?.giftBox || '') !== String(giftBox._id)) {
       throw Object.assign(new Error('The selected gift box is not available for this perfume.'), { statusCode: 400 });
     }
     item.giftBoxSnapshot = { giftBoxId: giftBox._id, name: giftBox.name, imageUrl: giftBox.imageUrl, price: Number(giftBox.price), cost: Number(giftBox.cost) || 0 };

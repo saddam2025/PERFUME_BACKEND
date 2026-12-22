@@ -43,7 +43,9 @@ exports.remove = async (req, res) => {
   try {
     const giftBox = await GiftBox.findById(req.params.id);
     if (!giftBox) return res.status(404).json({ success: false, message: 'Gift box not found.' });
-    await Product.updateMany({ giftBox: giftBox._id }, { $unset: { giftBox: 1 } });
+    await Product.updateMany({ $or: [{ giftBox: giftBox._id }, { 'variants.giftBox': giftBox._id }] }, {
+      $unset: { giftBox: 1, 'variants.$[].giftBox': 1 },
+    });
     await giftBox.deleteOne();
     await removeUploadedFile(giftBox.imageUrl);
     return res.json({ success: true });
