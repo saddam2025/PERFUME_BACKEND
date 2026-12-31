@@ -109,10 +109,16 @@ async function priceAndReserveCart(items, session, { reserve = true } = {}) {
     }
   }
   const productIds = [...new Set(items.map((item) => String(item.productId)))];
-  let productQuery = Product.find({ _id: { $in: productIds } });
+  let productQuery = Product.find({ _id: { $in: productIds }, isActive: { $ne: false } });
   if (session) productQuery = productQuery.session(session);
   const products = await productQuery;
   const productMap = new Map(products.map((product) => [String(product._id), product]));
+  const missingProductIds = productIds.filter((id) => !productMap.has(id));
+  if (missingProductIds.length) {
+    throw Object.assign(new Error('One or more products are no longer available.'), {
+      statusCode: 404, missingProductIds,
+    });
+  }
   const requestedGiftBoxIds = [...new Set(items.map((item) => String(item.giftBoxId || '')).filter(Boolean))];
   const giftBoxes = requestedGiftBoxIds.length ? await GiftBox.find({ _id: { $in: requestedGiftBoxIds }, isActive: true }).session(session || null) : [];
   const giftBoxMap = new Map(giftBoxes.map((giftBox) => [String(giftBox._id), giftBox]));
@@ -190,7 +196,12 @@ const previewOrderPricing = async (req, res) => {
       shippingCost,
       promotionsApplied: pricing.appliedPromotions.length > 0,
     } });
-  } catch (error) { return sendControllerError(res, error); }
+  } catch (error) {
+    if (error.statusCode === 404 && error.missingProductIds) {
+      return res.status(404).json({ success: false, message: error.message, missingProductIds: error.missingProductIds });
+    }
+    return sendControllerError(res, error);
+  }
 };
 
 const affiliateCommissionFor = (pricing, discount) => {
