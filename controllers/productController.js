@@ -327,43 +327,56 @@ exports.suggestProducts = async (req, res) => {
   }
 };
 
+const HOME_CACHE_MS = 2 * 60 * 1000;
+let homeCache = { promise: null, expiresAt: 0 };
+
+async function buildHomeSections() {
+  const [products, sales] = await Promise.all([
+    Product.find(productVisibilityFilter()).sort({ createdAt: -1 }),
+    Order.aggregate([
+      { $match: { status: { $ne: 'Cancelled' } } },
+      { $unwind: '$items' },
+      { $group: { _id: '$items.productId', quantity: { $sum: '$items.quantity' } } },
+    ]),
+  ]);
+  const newestFirst = await addActivePromotionSummaries(products);
+  const salesByProduct = new Map(sales.map((e) => [String(e._id), e.quantity]));
+  const soldCount = (p) => salesByProduct.get(String(p._id)) || 0;
+  const popularFirst = [...newestFirst].sort((a, b) => soldCount(b) - soldCount(a));
+  const discounted = (p) => Boolean(p.hasActivePromotion
+    || (p.variants || []).some((v) => Number(v.compareAtPrice) > Number(v.price)));
+  const saleFirst = popularFirst.filter(discounted);
+
+  const best = [];
+  const addUnique = (source, limit) => {
+    for (const product of source) {
+      if (best.length >= limit) break;
+      if (!best.includes(product)) best.push(product);
+    }
+  };
+  addUnique(popularFirst, 4);
+  addUnique(saleFirst, 8);
+  addUnique(popularFirst, 8);
+
+  const newArrivals = newestFirst.filter((p) => !best.includes(p)).slice(0, 8);
+  return { bestSellers: best, newArrivals };
+}
+
+function getCachedHomeSections() {
+  if (!homeCache.promise || Date.now() >= homeCache.expiresAt) {
+    const promise = buildHomeSections();
+    homeCache = { promise, expiresAt: Date.now() + HOME_CACHE_MS };
+    promise.catch(() => {
+      if (homeCache.promise === promise) homeCache.promise = null;
+    });
+  }
+  return homeCache.promise;
+}
+
 exports.getHomeSections = async (req, res) => {
   try {
-    const [products, sales] = await Promise.all([
-      Product.find(productVisibilityFilter()).sort({ createdAt: -1 }),
-      Order.aggregate([
-        { $match: { status: { $ne: 'Cancelled' } } },
-        { $unwind: '$items' },
-        { $group: { _id: '$items.productId', quantity: { $sum: '$items.quantity' }, orders: { $sum: 1 } } },
-      ]),
-    ]);
-    const withPromotions = await addActivePromotionSummaries(products);
-    const salesByProduct = new Map(sales.map((entry) => [String(entry._id), entry]));
-    const newestFirst = [...withPromotions].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    const popularFirst = [...newestFirst].sort((a, b) => {
-      const salesA = salesByProduct.get(String(a._id))?.quantity || 0;
-      const salesB = salesByProduct.get(String(b._id))?.quantity || 0;
-      return salesB - salesA || new Date(b.createdAt) - new Date(a.createdAt);
-    });
-    const discounted = (product) => Boolean(product.hasActivePromotion || (product.variants || []).some((variant) => Number(variant.compareAtPrice) > Number(variant.price)));
-    const saleFirst = [...newestFirst].filter(discounted).sort((a, b) => {
-      const salesA = salesByProduct.get(String(a._id))?.quantity || 0;
-      const salesB = salesByProduct.get(String(b._id))?.quantity || 0;
-      return salesB - salesA || new Date(b.createdAt) - new Date(a.createdAt);
-    });
-    const best = [];
-    const addUnique = (source, limit) => {
-      for (const product of source) {
-        if (best.length >= limit) break;
-        if (!best.some((entry) => String(entry._id) === String(product._id))) best.push(product);
-      }
-    };
-    addUnique(popularFirst, 4);
-    addUnique(saleFirst, 8);
-    addUnique(popularFirst, 8);
-    const bestIds = new Set(best.map((product) => String(product._id)));
-    const arrivals = newestFirst.filter((product) => !bestIds.has(String(product._id))).slice(0, 8);
-    return res.json({ status: 'success', data: { bestSellers: best, newArrivals: arrivals } });
+    const data = await getCachedHomeSections();
+    return res.json({ status: 'success', data });
   } catch (error) {
     return sendControllerError(res, error);
   }
